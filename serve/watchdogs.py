@@ -4,7 +4,8 @@ Supervisor
     Runs state_extractor, policy_server, adb_executor and dashboard as isolated
     child processes (own process group / session, own log file). Any child that
     exits is restarted within RESTART_DEADLINE_S (2 s). Repeated crash loops back
-    off, but the backoff is capped below the deadline.
+    off, but the backoff is capped below the deadline. SIGTERM and SIGINT stop
+    every child, then the supervisor exits.
 
         python -m serve.watchdogs                 # supervise default children
         python -m serve.watchdogs --mock-vision   # use mock publisher instead of state_extractor
@@ -157,6 +158,8 @@ class Supervisor:
     def start(self) -> None:
         with self._lock:
             for child in self.children.values():
+                if child.proc is not None and child.proc.poll() is None:
+                    continue
                 self._spawn(child)
 
     def check_once(self) -> list[str]:
@@ -184,11 +187,28 @@ class Supervisor:
         return restarted
 
     def run(self) -> None:
-        self.start()
-        while not self._stop.is_set():
-            self.check_once()
-            self._stop.wait(self.poll_interval_s)
-        self.shutdown()
+        signaled = False
+
+        def on_signal(_signum, _frame):
+            nonlocal signaled
+            signaled = True
+
+        prev = {}
+        try:
+            prev[signal.SIGTERM] = signal.signal(signal.SIGTERM, on_signal)
+            prev[signal.SIGINT] = signal.signal(signal.SIGINT, on_signal)
+            self.start()
+            while not signaled and not self._stop.is_set():
+                self.check_once()
+                if signaled or self._stop.is_set():
+                    break
+                self._stop.wait(self.poll_interval_s)
+        finally:
+            try:
+                self.shutdown()
+            finally:
+                for sig, handler in prev.items():
+                    signal.signal(sig, handler)
 
     def stop(self) -> None:
         self._stop.set()
@@ -253,12 +273,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.only:
         children = {k: v for k, v in children.items() if k in args.only}
 
-    sup = Supervisor(children, log_dir=args.log_dir)
-    try:
-        sup.run()
-    except KeyboardInterrupt:
-        sup.stop()
-        sup.shutdown()
+    Supervisor(children, log_dir=args.log_dir).run()
 
 
 if __name__ == "__main__":

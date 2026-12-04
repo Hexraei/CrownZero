@@ -1,9 +1,13 @@
 import asyncio
 import copy
 import json
+import os
+import signal
 import socket
+import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -400,3 +404,151 @@ def test_supervisor_restarts_crashed_child_within_2s(tmp_path):
     finally:
         sup.shutdown(grace_s=1.0)
     assert (tmp_path / "crasher.log").exists()
+
+
+class ChildProcs:
+    @staticmethod
+    def alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    @staticmethod
+    def matching(token: str) -> set[int]:
+        needle = token.encode()
+        found = set()
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmd = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if needle in cmd:
+                found.add(int(entry.name))
+        return found
+
+    @staticmethod
+    def wait_matching(token: str, timeout: float = 2.0) -> set[int]:
+        deadline = time.monotonic() + timeout
+        found: set[int] = set()
+        while time.monotonic() < deadline:
+            found = ChildProcs.matching(token)
+            if found:
+                return found
+            time.sleep(0.02)
+        return found
+
+
+def test_supervisor_start_is_idempotent(tmp_path):
+    from serve.watchdogs import Supervisor
+
+    py = sys.executable
+    tokens = {name: f"crd-{name}-{uuid.uuid4().hex}" for name in ("alpha", "beta")}
+    children = {
+        name: [py, "-c", f"import time; time.sleep(60)  # {token}"]
+        for name, token in tokens.items()
+    }
+    sup = Supervisor(children, log_dir=tmp_path)
+    sup.start()
+    try:
+        first = {}
+        for name, token in tokens.items():
+            pids = ChildProcs.wait_matching(token)
+            assert pids == {sup.status()[name]["pid"]}
+            first[name] = pids
+        sup.start()
+        for name, token in tokens.items():
+            assert ChildProcs.matching(token) == first[name]
+            assert ChildProcs.alive(next(iter(first[name])))
+    finally:
+        sup.shutdown(grace_s=1.0)
+    for token in tokens.values():
+        assert ChildProcs.matching(token) == set()
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_supervisor_signal_leaves_no_live_children(tmp_path, sig):
+    root = Path(__file__).resolve().parent.parent
+    names = ("alpha", "beta")
+    tokens = {name: f"crd-{name}-{uuid.uuid4().hex}" for name in names}
+    pid_paths = {name: tmp_path / f"{name}.pid" for name in names}
+    cfg = {}
+    for name in names:
+        cfg[name] = [
+            sys.executable,
+            "-c",
+            "import os, pathlib, time; "
+            f"pathlib.Path({str(pid_paths[name])!r}).write_text(str(os.getpid())); "
+            f"time.sleep(120)  # {tokens[name]}",
+        ]
+    config_path = tmp_path / "children.json"
+    config_path.write_text(json.dumps(cfg))
+    out_path = tmp_path / "supervisor.out"
+    proc = None
+    child_pids: list[int] = []
+    try:
+        with out_path.open("w") as out:
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "serve.watchdogs",
+                    "--config",
+                    str(config_path),
+                    "--only",
+                    *names,
+                    "--log-dir",
+                    str(tmp_path / "logs"),
+                ],
+                cwd=root,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            found = []
+            for name in names:
+                if not pid_paths[name].exists():
+                    continue
+                text = pid_paths[name].read_text().strip()
+                if text.isdigit() and ChildProcs.alive(int(text)):
+                    found.append(int(text))
+            if len(found) == len(names) and proc.poll() is None:
+                child_pids = found
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail(out_path.read_text()[-2000:])
+
+        os.kill(proc.pid, sig)
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            pytest.fail(out_path.read_text()[-2000:])
+        assert proc.returncode == 0, out_path.read_text()[-2000:]
+        for token in tokens.values():
+            assert ChildProcs.matching(token) == set()
+        for pid in child_pids:
+            assert not ChildProcs.alive(pid)
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                os.kill(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+        for token in tokens.values():
+            for pid in ChildProcs.matching(token):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
