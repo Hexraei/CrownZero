@@ -1,6 +1,6 @@
 """One-button match recorder: python3 scripts/record_gui.py, then open http://127.0.0.1:8800
 
-Start runs `vision/state_extractor.py live data/dataset_store/phone_match_NN 600` (the next free NN).
+Start runs `vision/state_extractor.py live data/dataset_store/human_matches/phone_match_NN 600` (the next free NN).
 It stops by itself ~5 s after the match ends; Stop ends it early and keeps what was recorded.
 """
 import html, os, signal, subprocess, sys, time
@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STORE = ROOT / "data/dataset_store"
+STORE = ROOT / "data/dataset_store/human_matches"
 run = {"proc": None, "dir": None, "t0": 0.0, "log": None}
 
 
@@ -21,7 +21,7 @@ def start():
     while (STORE / f"phone_match_{n:02d}").exists():
         n += 1
     d = STORE / f"phone_match_{n:02d}"
-    log = open(ROOT / f"data/dataset_store/phone_match_{n:02d}.log", "w")
+    log = open(STORE / f"phone_match_{n:02d}.log", "w")
     env = {**os.environ, "PYTHONPATH": ""}
     run.update(proc=subprocess.Popen([sys.executable, "vision/state_extractor.py", "live", str(d), "600"], cwd=ROOT,
                                      stdout=log, stderr=subprocess.STDOUT, env=env), dir=d, t0=time.time(), log=log.name)
