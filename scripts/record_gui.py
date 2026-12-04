@@ -49,12 +49,18 @@ def page():
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
-        b = page().encode()
+        if self.headers.get("Host") not in {"127.0.0.1:8800", "localhost:8800"}:
+            return self.send_error(403)
+        b =page().encode()
         self.send_response(200), self.send_header("Content-Type", "text/html; charset=utf-8"), self.end_headers()
         self.wfile.write(b)
 
     def do_POST(self):
-        a = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        # Only this page may press the buttons: other sites (or DNS rebinding) must not start a phone recording
+        ok = {"127.0.0.1:8800", "localhost:8800"}
+        if self.headers.get("Host") not in ok or self.headers.get("Origin", "").removeprefix("http://") not in ok:
+            return self.send_error(403)
+        a =self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         busy = run["proc"] is not None and run["proc"].poll() is None
         if a == "a=start" and not busy:
             start()
