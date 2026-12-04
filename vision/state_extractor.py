@@ -308,6 +308,8 @@ def live(out, max_s=170.0):
                 fr.write(json.dumps({"i": len(rows), "decision_ms": now, "frame_ms": ts, "stale": bool(stale), "time_left_s": s["time_left"],
                                      "cards": s["cards"], "uncertain_fields": s["uncertain"]}) + "\n")
                 rows.append((s["spatial"], s["glob"], s["card_mask"], s["tile_mask"], ts, stale))
+    except KeyboardInterrupt:  # Ctrl+C or the record page's Stop: keep what was recorded
+        pass
     finally:
         cap.close()
         if taps:
