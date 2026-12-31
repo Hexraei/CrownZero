@@ -216,7 +216,7 @@ All measurements below are our own, on an RTX 5050 laptop with a 16-core CPU. In
 
 | What | Result |
 |---|---|
-| Real card play on a phone (Training Camp) | Valkyrie played to zone [5, 5]; it landed within about 1 tile and elixir dropped from 10 to 6 |
+| Real phone play (Training Camp) | The agent ran on a vivo V2338 over USB, read the live hand, chose a card and a zone, and the tap landed on the phone. On the verified play, elixir dropped from 10 to 6. Training Camp only, against the game's own AI; no ranked match and no phone win rate is claimed. |
 | State extraction on a live match | 124 of 124 states passed the contract checks (61 s recording) |
 | Deck recognition | All 8 cards read correctly from a live hand |
 | Simulator speed | Earlier README figure: 14,000 to 20,000 steps/s with 64 environments, about 3,500 with one. No script in the repo backed it, so treat it as unverified. Measure it with `python scripts/bench_sim.py` |
@@ -233,7 +233,7 @@ All measurements below are our own, on an RTX 5050 laptop with a 16-core CPU. In
 
 ### Status
 
-- **Done.** The full loop (phone capture, state extraction, policy server, tap executor, dashboard, watchdogs), the Rust vectorized simulator and Python simulator, the scripted opponents, the data labelling, the 7.93M-step trained `ClashRoyaleNet` v2 checkpoint (`stable_release/v4-frozen/model.pt`, 87.5% Stage 2 win rate, +10.51 mean return; simulator only, 24 episodes vs scripted bots: 87.5% (21/24) in the authors' run, 83.3% (20/24) in a reviewer's CPU re-run), and the automated submission audit are complete.
+- **Done.** The full loop (phone capture, state extraction, policy server, tap executor, dashboard, watchdogs), the Rust vectorized simulator and Python simulator, the scripted opponents, the data labelling, the 7.93M-step trained `ClashRoyaleNet` v2 checkpoint (`stable_release/v4-frozen/model.pt`, 87.5% Stage 2 win rate, +10.51 mean return; simulator only, 24 episodes vs scripted bots: 87.5% (21/24) in the authors' run, 83.3% (20/24) in a reviewer's CPU re-run), and the automated submission audit are complete. The loop has been run on real phones, not just the simulator: 28 phone match captures are committed in `data/live_capture/real_matches_20261205`, and they were used to calibrate the v5 candidate.
 - **In progress.** Phone troop-type recognition on live frames continues to be expanded; the simulator fills all 14 spatial channels during training and simulator demos.
 - The dashboard Proof of learning panel (`ui/dashboard/public/learning/metrics.json`) includes the logged training curve alongside the earlier fast ablation baselines (`audit/logs/ablation_*.csv`). Full per-update CSV logs for the 7.93M-step run are committed in `audit/training_logs/train_run1_6.45M.csv` and `audit/training_logs/train_run2_7.93M.csv`.
 
@@ -376,7 +376,7 @@ CI (`.github/workflows/tests.yml`) runs pytest on Linux and Windows and `ruff ch
 - Training initializes weights randomly inside the hackathon and never loads a pretrained gameplay policy.
 - The codebase never calls an LLM or hosted AI endpoint. `tests/test_no_forbidden.py` and `audit/verify_submission.py` enforce this rule.
 - The agent contains no hand-coded gameplay rules. The only hand-written logic is the legality mask in `ml/masks.py`.
-- On the phone, the agent plays only Training Camp. It never enters ranked matches, spends gems or gold, or changes the deck.
+- On the phone the agent is only ever run in Training Camp, against the game's own AI. It never enters ranked matches, never spends gems or gold and never changes the deck. No real-phone win or win rate is claimed in this repo.
 
 ## Team Olympus
 
